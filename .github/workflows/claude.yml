@@ -6,7 +6,7 @@ on:
   pull_request_review_comment:
     types: [created]
   issues:
-    types: [opened, assigned, labeled]
+    types: [assigned, labeled]  # new issues are handled by claude-issue.yml
   pull_request_review:
     types: [submitted]
 
@@ -17,14 +17,14 @@ jobs:
     # the repo owner, org members or collaborators. The repo is public, so this
     # stops strangers from triggering runs on your account.
     if: |
-      (
+      vars.AUTOMATION_PAUSED != 'true' && (
         (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
         (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
         (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
         (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude'))) ||
         (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'claude')
       ) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
-           github.event.comment.author_association || github.event.review.author_association || github.event.issue.author_association)
+           github.event.comment.author_association || github.event.review.author_association || github.event.issue.author_association))
     runs-on: ubuntu-latest
     permissions:
       contents: write

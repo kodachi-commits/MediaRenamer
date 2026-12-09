@@ -1,0 +1,109 @@
+name: Claude Fix Build
+
+# When Android CI fails on a pull request branch, Claude reads the failure log,
+# fixes the code and pushes (commits start "auto-fix:", at most 3 per PR).
+# After 3 attempts it stops and asks the owner on the PR.
+
+on:
+  workflow_run:
+    workflows: ["Android CI"]
+    types: [completed]
+
+concurrency:
+  group: claude-fix-build-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    if: |
+      vars.AUTOMATION_PAUSED != 'true' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_branch != 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Find PR and check attempts
+        id: pr
+        run: |
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$pr" ]; then echo "No open PR for $BRANCH"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .commit.sha)
+          if [ "$tip" != "$FAILED_SHA" ]; then echo "Branch has moved on; skipping"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        if: steps.pr.outputs.skip != 'true'
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+
+      - name: Count attempts and save the failure log
+        if: steps.pr.outputs.skip != 'true'
+        id: prep
+        run: |
+          git config --global user.email "claude[bot]@users.noreply.github.com"
+          git config --global user.name "claude[bot]"
+          n=$(git log --oneline origin/main..HEAD --grep '^auto-fix:' | wc -l)
+          if [ "$n" -ge 3 ]; then
+            gh pr comment "${{ steps.pr.outputs.pr }}" --body "The Android build is still failing after 3 automatic fix attempts, so I've stopped. Failed run: ${{ github.event.workflow_run.html_url }}. Please take a look, or comment \`@claude\` with guidance."
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          gh run view "$RUN_ID" --log-failed | tail -n 400 > "$RUNNER_TEMP/ci-failure.log" || true
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        if: steps.pr.outputs.skip != 'true' && steps.prep.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.pr.outputs.skip != 'true' && steps.prep.outputs.skip != 'true'
+        with:
+          gradle-version: '8.9'
+
+      - name: Claude fixes the build
+        if: steps.pr.outputs.skip != 'true' && steps.prep.outputs.skip != 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR: #${{ steps.pr.outputs.pr }}
+            BRANCH: ${{ env.BRANCH }} (checked out)
+            FAILED RUN: ${{ github.event.workflow_run.html_url }}
+            FAILURE LOG: ${{ runner.temp }}/ci-failure.log
+
+            You are Claude, responsible for build troubleshooting on
+            MediaRenamer. Read AGENTS.md, then the failure log. Find the root
+            cause and fix it with the smallest sensible change. Never weaken
+            or delete tests just to make the build pass, and never edit files
+            under .github/.
+
+            Reproduce and verify with `gradle --no-daemon testDebugUnitTest assembleDebug`.
+            Commit with a message starting "auto-fix:", then
+            `git push origin HEAD:${{ env.BRANCH }}`.
+            Then post a short comment with `gh pr comment ${{ steps.pr.outputs.pr }}`
+            saying what broke and what you changed. If you cannot fix it,
+            explain why in that comment instead and push nothing.
+          claude_args: |
+            --allowedTools "Read,Edit,MultiEdit,Write,Glob,Grep,LS,Bash(git:*),Bash(gradle:*),Bash(gh pr view:*),Bash(gh pr comment:*),Bash(gh run view:*),Bash(cat:*),Bash(tail:*),Bash(grep:*)"
+
+      - name: Re-run checks on the fix
+        if: steps.pr.outputs.skip != 'true' && steps.prep.outputs.skip != 'true'
+        run: |
+          git fetch -q origin "$BRANCH" main
+          if [ "$(git rev-parse "origin/$BRANCH")" != "${{ steps.prep.outputs.before }}" ]; then
+            git show origin/main:.github/scripts/kick-checks.sh | bash -s "$BRANCH" "${{ steps.pr.outputs.pr }}"
+          fi

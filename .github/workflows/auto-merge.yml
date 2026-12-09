@@ -1,0 +1,68 @@
+name: Auto Merge
+
+# Merges an open pull request when ALL of these are true:
+# - Android CI passed on its latest commit
+# - Claude's latest review verdict, posted after that commit, is
+#   "Verdict: Ready to merge"
+# - it is not a draft, comes from this repo, and has no "hold" label
+# Add the "hold" label to any PR to stop it being merged automatically.
+# Pause everything with the repository variable AUTOMATION_PAUSED=true.
+
+on:
+  workflow_run:
+    workflows: ["Android CI", "Claude PR Review"]
+    types: [completed]
+  schedule:
+    - cron: '7,22,37,52 * * * *'  # safety net in case an event is missed
+  workflow_dispatch:
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: vars.AUTOMATION_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Merge ready pull requests
+        run: |
+          merged=0
+          for pr in $(gh pr list --repo "$REPO" --state open --json number --jq '.[].number'); do
+            info=$(gh pr view "$pr" --repo "$REPO" --json headRefOid,isDraft,isCrossRepository,labels)
+            sha=$(jq -r .headRefOid <<<"$info")
+            if [ "$(jq -r .isDraft <<<"$info")" = "true" ] || [ "$(jq -r .isCrossRepository <<<"$info")" = "true" ]; then
+              echo "#$pr: draft or fork, skipping"; continue; fi
+            if jq -e '.labels[] | select(.name=="hold")' <<<"$info" >/dev/null; then
+              echo "#$pr: on hold"; continue; fi
+
+            ci=$(gh api "repos/$REPO/actions/workflows/android.yml/runs?head_sha=$sha&per_page=1" --jq '.workflow_runs[0].conclusion // "none"')
+            if [ "$ci" != "success" ]; then echo "#$pr: Android CI is $ci"; continue; fi
+
+            committed=$(gh api "repos/$REPO/commits/$sha" --jq .commit.committer.date)
+            verdict=$(gh api "repos/$REPO/issues/$pr/comments?per_page=100" --jq '
+              [ .[] | select(.user.login == "claude[bot]" or .user.login == "github-actions[bot]")
+                    | select(.body | test("Verdict: (Ready to merge|Changes needed)")) ]
+              | sort_by(.updated_at) | last
+              | if . == null then "none" else "\(.updated_at) \(.body | capture("Verdict: (?<v>Ready to merge|Changes needed)").v)" end')
+            echo "#$pr: commit $committed, latest verdict: $verdict"
+            vtime=${verdict%% *}; vtext=${verdict#* }
+            if [ "$verdict" = "none" ] || [[ "$vtime" < "$committed" ]] || [ "$vtext" != "Ready to merge" ]; then
+              continue; fi
+
+            echo "#$pr: merging"
+            if gh pr merge "$pr" --repo "$REPO" --squash --delete-branch --match-head-commit "$sha"; then
+              merged=1
+            else
+              echo "#$pr: merge failed (conflict or changed head)"
+            fi
+          done
+          # Merges made by this workflow don't start other workflows, so build main explicitly.
+          if [ "$merged" = "1" ]; then gh workflow run android.yml --repo "$REPO" --ref main; fi

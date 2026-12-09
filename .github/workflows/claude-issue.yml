@@ -1,0 +1,84 @@
+name: Claude Implement Issue
+
+# Every new issue from the owner or a collaborator (including issues ChatGPT
+# writes through the owner's account) is handed to Claude automatically.
+# Claude implements it on claude/issue-N and opens a pull request.
+# Opt out per issue with the "no-claude" label. Pause everything by setting
+# the repository variable AUTOMATION_PAUSED to true.
+
+on:
+  issues:
+    types: [opened]
+
+concurrency:
+  group: claude-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  implement:
+    if: |
+      vars.AUTOMATION_PAUSED != 'true' &&
+      !contains(github.event.issue.labels.*.name, 'no-claude') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: claude/issue-${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Prepare branch
+        run: |
+          git config --global user.email "claude[bot]@users.noreply.github.com"
+          git config --global user.name "claude[bot]"
+          git checkout -b "$BRANCH"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Claude implements the issue
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            ISSUE: #${{ github.event.issue.number }}
+            BRANCH: ${{ env.BRANCH }} (already checked out)
+
+            You are Claude, the implementer for MediaRenamer. Read AGENTS.md
+            and README.md, then read the issue with `gh issue view ${{ github.event.issue.number }}`.
+
+            If the issue is too unclear to implement safely, post your
+            questions with `gh issue comment` and stop without opening a PR.
+
+            Otherwise:
+            1. Implement the issue, following AGENTS.md. Do not edit files
+               under .github/.
+            2. Add or update unit tests, then run
+               `gradle --no-daemon testDebugUnitTest` until it passes.
+            3. Add a dated line to PROGRESS.md.
+            4. Commit, then `git push -u origin ${{ env.BRANCH }}`.
+            5. Open the PR: `gh pr create --base main --head ${{ env.BRANCH }}`
+               with a clear title and a body that starts "Closes #${{ github.event.issue.number }}"
+               and summarises what changed and how it was tested.
+          claude_args: |
+            --allowedTools "Read,Edit,MultiEdit,Write,Glob,Grep,LS,Bash(git:*),Bash(gradle:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(gh pr view:*)"
+
+      - name: Make sure CI and review run on the new PR
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then git show origin/main:.github/scripts/kick-checks.sh | bash -s "$BRANCH" "$pr"; fi
