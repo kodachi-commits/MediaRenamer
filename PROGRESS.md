@@ -11,3 +11,4 @@
 2026-12-09: #19 auto-merge can now close linked issues. Next: ChatGPT continues with wiring rename plans into the preview UI.
 2026-12-09: #21 Rename preview, confirmed execution, recovery and undo are wired into the UI with controller tests; next is verifying on a real device and release packaging.
 2026-12-09: #23 Added unexecuted-but-compiling emulator SAF smoke tests, version 0.1.0-alpha.1 and a SHA-256 packaging script; next is the owner adding an emulator CI job, running the tests, and tagging the prerelease.
+2026-12-09: #25 Folder rename is now the primary, discoverable flow with pinned Review status and API 35 inset handling; next is checking it on real Android 15 and older devices.
