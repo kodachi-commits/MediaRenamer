@@ -9,3 +9,4 @@
 2026-12-09: #16 Added the tested pure rename planner and presets, with the README updated. Next is SAF preflight and a durable undo journal, then wiring plans into the preview UI.
 2026-12-09: #18 Added the storage adapter, durable journal and rename/undo transaction layer with tests and docs; next is a preview-approved rename UI built on it.
 2026-12-09: #19 auto-merge can now close linked issues. Next: ChatGPT continues with wiring rename plans into the preview UI.
+2026-12-09: #21 Rename preview, confirmed execution, recovery and undo are wired into the UI with controller tests; next is verifying on a real device and release packaging.
