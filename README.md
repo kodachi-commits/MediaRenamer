@@ -54,7 +54,7 @@ SAF has no atomic "rename without overwrite" guarantee, and providers differ: so
 
 Implemented in `RenameSession` (UI-independent, unit-tested with a fake provider) and `MainActivity`. **Not run on a device; not tested against live APIs or real storage providers.** Unit tests (fake storage and journal, queued fake executor) and `assembleDebug` only.
 
-- **Folder grant:** "Select folder to rename in" uses `ACTION_OPEN_DOCUMENT_TREE` and persists a read/write grant; the tree URI is remembered and re-attached on restart. The folder listing and recovery run off the main thread. The single-file picker ("Select media files") stays read-only: no folder is known, so nothing can be renamed.
+- **Folder grant:** "Choose folder to rename (recommended)" uses `ACTION_OPEN_DOCUMENT_TREE` and persists a read/write grant; the tree URI is remembered and re-attached on restart. The folder listing and recovery run off the main thread. The single-file picker ("Select individual files (read-only preview, cannot rename)") stays read-only; while no folder is granted the app shows a persistent read-only explanation with a "Grant folder to enable renaming" button: no folder is known, so nothing can be renamed.
 - **Preview:** every media file shows original name, proposed name, status and reasons (conflict, missing metadata, no selection, and case-only renames which are shown as blocked by storage). Metadata is only used when you explicitly select it; presets are Auto/Movie/TV/TV simple.
 - **Approval:** "Review rename" opens a dialog listing the exact count, folder and every old/new name. Only that immutable batch is executed. Changing any selection, preset, grant or folder listing discards the approval; a stale confirmation is refused. A re-preflight runs again at execution. Blocked, conflicting or incomplete plans cannot be approved.
 - **Serialization:** all storage/journal work runs on one process-wide thread; while it runs, other controls are disabled and repeated taps are ignored.
@@ -65,7 +65,7 @@ Implemented in `RenameSession` (UI-independent, unit-tested with a fake provider
 Between the final listing check and `renameDocument` another app or the provider itself can still change the folder; SAF offers no atomic no-overwrite rename. We verify afterwards and mark surprises `AMBIGUOUS`, but cannot prevent such a race.
 
 ### Manual device test instructions (not yet performed)
-1. Install the debug APK, tap "Select folder to rename in", pick a scratch folder with 2-3 video files plus a `.txt`; confirm only video files are listed.
+1. Install the debug APK, tap "Choose folder to rename (recommended)", pick a scratch folder with 2-3 video files plus a `.txt`; confirm only video files are listed.
 2. Select a metadata candidate per file; check original/proposed names; choose different presets and confirm any open confirmation dialog closes.
 3. Tap "Review rename", check the dialog lists exact names and count, cancel; confirm nothing changed. Review again and confirm; check files and journal history.
 4. Pre-create a file with a target name, and a file differing only by case; confirm both are shown blocked and cannot be approved.
@@ -73,5 +73,12 @@ Between the final listing check and `renameDocument` another app or the provider
 6. Revoke the folder grant (system settings) and try to rename; confirm it is blocked. Re-grant the same folder and confirm recovery runs.
 7. Undo a batch; repeat with an original name occupied and confirm undo stops and the journal remains.
 8. Repeat on an SD card/USB or cloud provider and note any provider that renames oddly.
+
+### UI layout (issue #24)
+- Folder rename is the primary action; individual files are labelled read-only. In folder mode the metadata list says "Metadata selected (this is the title match, not the filename preview)" and a separate "Filename preview" section shows proposed names.
+- "Review rename" and a status line are pinned below the scrolling list, so they stay visible with long lists. When disabled, the status line gives the reason (blocked/conflicting files, nothing selected, unresolved journal entries, busy, no permission); when enabled it shows the ready count. Approval, sibling checks, journal and undo are unchanged.
+- On Android 15+ (edge-to-edge enforced) the layout pads by system-bar/cutout insets once; older versions get no extra padding (`Insets`).
+- **Owner observation (2026-12-09, dev APK):** live TMDB returned plausible matches for The Electric State and The Shining. Renaming on a device has NOT been verified.
+- Remaining device checks: confirm no overlap with status/navigation bars on Android 15 and on an older version (API 26-34), the pinned Review bar with a long list and keyboard open, and a real folder rename + undo.
 
 Next: device verification and release packaging.
