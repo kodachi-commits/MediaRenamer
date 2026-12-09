@@ -96,7 +96,9 @@ jobs:
             Check for: bugs and crashes (especially file access and rename
             logic); the safety rule that nothing is renamed without explicit
             preview approval and every rename is undoable; credentials in
-            source; missing or weak tests; PROGRESS.md updated; whether the
+            source; missing or weak tests; a "Progress: " line at the end of the PR
+            description (add it with `gh pr edit --body` if missing) and no
+            edits to PROGRESS.md; whether the
             change does what its linked issue asks.
 
             If FIXES is "allowed" and you find problems you can fix safely:
@@ -114,7 +116,7 @@ jobs:
             and found no remaining problems. If problems remain that you
             cannot fix, say what the owner needs to decide.
           claude_args: |
-            --allowedTools "Read,Edit,MultiEdit,Write,Glob,Grep,LS,Bash(git:*),Bash(gradle:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*)"
+            --allowedTools "Read,Edit,MultiEdit,Write,Glob,Grep,LS,Bash(git:*),Bash(gradle:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*)"
 
       - name: Re-check after fixes
         if: steps.pr.outputs.skip != 'true'
