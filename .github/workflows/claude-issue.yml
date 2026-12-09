@@ -70,11 +70,13 @@ jobs:
                under .github/.
             2. Add or update unit tests, then run
                `gradle --no-daemon testDebugUnitTest` until it passes.
-            3. Add a dated line to PROGRESS.md.
+            3. Do NOT edit PROGRESS.md (it is updated automatically on merge).
             4. Commit, then `git push -u origin ${{ env.BRANCH }}`.
             5. Open the PR: `gh pr create --base main --head ${{ env.BRANCH }}`
                with a clear title and a body that starts "Closes #${{ github.event.issue.number }}"
-               and summarises what changed and how it was tested.
+               and summarises what changed and how it was tested. End the body
+               with one line starting "Progress: " giving what changed and
+               what is next, in one sentence each.
           claude_args: |
             --allowedTools "Read,Edit,MultiEdit,Write,Glob,Grep,LS,Bash(git:*),Bash(gradle:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(gh pr view:*)"
 

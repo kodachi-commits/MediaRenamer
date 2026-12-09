@@ -31,6 +31,9 @@ In practice, the pipeline runs automatically:
    latest verdict on the latest commit is `Ready to merge`.
 6. **ChatGPT manages releases:** version numbers, changelog and tagged builds.
 7. **Neither AI pushes to `main` directly.** Everything goes through a PR.
+   (The auto-merge workflow itself appends to `PROGRESS.md` after merging.)
+8. **Merge conflicts:** auto-merge brings conflicting PRs up to date with
+   `main` when it can; otherwise it asks on the PR.
 
 ## Owner controls
 
@@ -45,7 +48,9 @@ In practice, the pipeline runs automatically:
 - Work on a branch and open a pull request. One issue per pull request.
 - Android CI (unit tests and debug APK build) must pass before merging.
 - AIs never edit `.github/` workflows; workflow changes are for the owner.
-- Update `PROGRESS.md` with a dated line: what changed and what is next.
+- Don't edit `PROGRESS.md` in a pull request. End the PR description with a
+  line starting `Progress:` (what changed and what is next); it is added to
+  `PROGRESS.md` automatically when the PR merges. This avoids merge conflicts.
 - Never commit credentials, API keys or tokens. Metadata API keys come from
   the user at runtime or from local, uncommitted configuration.
 - Safety: never rename a file without explicit preview approval, and every
