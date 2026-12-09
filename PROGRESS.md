@@ -8,3 +8,4 @@
 2026-12-09: #14 Added metadata lookup and explicit candidate selection to the read-only preview with key entry and stale-result protection; next is pure rename planning and durable undo.
 2026-12-09: #16 Added the tested pure rename planner and presets, with the README updated. Next is SAF preflight and a durable undo journal, then wiring plans into the preview UI.
 2026-12-09: #18 Added the storage adapter, durable journal and rename/undo transaction layer with tests and docs; next is a preview-approved rename UI built on it.
+2026-12-09: #19 auto-merge can now close linked issues. Next: ChatGPT continues with wiring rename plans into the preview UI.
