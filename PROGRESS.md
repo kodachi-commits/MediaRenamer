@@ -13,3 +13,4 @@
 2026-12-09: #23 Added unexecuted-but-compiling emulator SAF smoke tests, version 0.1.0-alpha.1 and a SHA-256 packaging script; next is the owner adding an emulator CI job, running the tests, and tagging the prerelease.
 2026-12-09: #25 Folder rename is now the primary, discoverable flow with pinned Review status and API 35 inset handling; next is checking it on real Android 15 and older devices.
 2026-12-09: #27 Added Settings screen with persistent masked TMDB key and light/dark/system theme, version 0.1.0-alpha.2 with APK version check; next is device verification of theming and a real folder rename.
+2026-12-09: #29 Fixed the Android 17 startup crash in applySystemBars and bumped to alpha.3 (code 4); next is running ColdLaunchTest on an emulator and tagging the release.
