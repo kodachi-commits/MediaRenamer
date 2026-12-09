@@ -7,12 +7,14 @@ set -euo pipefail
 branch="$1"; pr="$2"
 sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq .commit.sha)
 sleep 30  # give GitHub time to start runs triggered by the push itself
-ci=$(gh run list --workflow android.yml --commit "$sha" --json databaseId --jq length)
+# Runs stuck on "approval required" (GitHub does this for pushes made by the
+# automation itself) don't count.
+ci=$(gh run list --workflow android.yml --commit "$sha" --json conclusion --jq '[.[] | select(.conclusion != "action_required")] | length')
 if [ "$ci" = "0" ]; then
   echo "Starting Android CI on $branch ($sha)"
   gh workflow run android.yml --ref "$branch"
 fi
-rv=$(gh run list --workflow claude-review.yml --event pull_request --commit "$sha" --json databaseId --jq length)
+rv=$(gh run list --workflow claude-review.yml --event pull_request --commit "$sha" --json conclusion --jq '[.[] | select(.conclusion != "action_required")] | length')
 if [ "$rv" = "0" ]; then
   echo "Starting Claude review for PR #$pr"
   gh workflow run claude-review.yml -f pr="$pr"
