@@ -78,6 +78,10 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # PRs and pushes come from claude[bot] and possibly ChatGPT's bot.
+          # Safe here: fork PRs are excluded above, so only accounts with
+          # write access to this repo can start these runs.
+          allowed_bots: "*"
           prompt: |
             REPO: ${{ github.repository }}
             PR: #${{ steps.pr.outputs.pr }}
