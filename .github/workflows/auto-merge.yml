@@ -32,6 +32,38 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Bring conflicting pull requests up to date
+        run: |
+          git config --global user.email "claude[bot]@users.noreply.github.com"
+          git config --global user.name "claude[bot]"
+          for pr in $(gh pr list --repo "$REPO" --state open --json number --jq '.[].number'); do
+            info=$(gh api "repos/$REPO/pulls/$pr")
+            [ "$(jq -r .mergeable_state <<<"$info")" = "dirty" ] || continue
+            [ "$(jq -r .head.repo.full_name <<<"$info")" = "$REPO" ] || continue
+            if jq -e '.labels[] | select(.name=="hold")' <<<"$info" >/dev/null; then continue; fi
+            branch=$(jq -r .head.ref <<<"$info")
+            echo "#$pr: merging main into $branch"
+            git fetch -q origin "$branch" main
+            git checkout -q -B "$branch" "origin/$branch"
+            # .gitattributes on main makes PROGRESS.md merge by keeping both sides' lines.
+            git show origin/main:.gitattributes > .git/info/attributes 2>/dev/null || true
+            if git merge -q --no-edit origin/main && git push -q origin "HEAD:$branch"; then
+              git show origin/main:.github/scripts/kick-checks.sh | bash -s "$branch" "$pr"
+            else
+              git merge --abort 2>/dev/null || true
+              marker="<!-- auto-merge-conflict -->"
+              if ! gh api "repos/$REPO/issues/$pr/comments" --jq '.[].body' | grep -qF "$marker"; then
+                gh pr comment "$pr" --repo "$REPO" --body "$marker
+          This PR conflicts with \`main\` in files I can't merge automatically. Comment \`@claude resolve the merge conflicts with main\` or fix them by hand."
+              fi
+            fi
+          done
+          git checkout -q main
+
       - name: Merge ready pull requests
         run: |
           merged=0
@@ -60,6 +92,11 @@ jobs:
             echo "#$pr: merging"
             if gh pr merge "$pr" --repo "$REPO" --squash --delete-branch --match-head-commit "$sha"; then
               merged=1
+              line=$(gh api "repos/$REPO/pulls/$pr" --jq '.body // ""' | grep -m1 -E '^Progress:' | sed -E 's/^Progress:[[:space:]]*//' || true)
+              [ -n "$line" ] || line=$(gh api "repos/$REPO/pulls/$pr" --jq .title)
+              git fetch -q origin main && git checkout -q -B main origin/main
+              echo "$(date -u +%F): #$pr $line" >> PROGRESS.md
+              git add PROGRESS.md && git commit -q -m "PROGRESS: #$pr" && git push -q origin main || echo "#$pr: could not update PROGRESS.md"
             else
               echo "#$pr: merge failed (conflict or changed head)"
             fi
