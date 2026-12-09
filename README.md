@@ -25,7 +25,7 @@ Each entry is `READY`, `UNCHANGED`, `SKIPPED`, `UNMATCHED`, `CONFLICT` or `BLOCK
 
 ## Storage safety and undo journal (status)
 
-`app/.../storage` holds the foundation for renaming; **nothing in the UI uses it and no files are modified by the app yet.**
+`app/.../storage` holds the foundation for renaming; this layer is now used by the rename UI below.
 
 - `DirectoryStorage` is the adapter for ONE directory the user granted via `ACTION_OPEN_DOCUMENT_TREE`. `SafDirectoryStorage` implements it with `DocumentsContract` (persist-only-tree-grants helper included; unused so far). Parents are never inferred from single-document URIs, so individually picked files stay read-only.
 - `RenameTransaction.preflight/execute` lists ALL siblings (including unselected files) and blocks on: revoked grant, listing failure/incomplete listing, duplicate document ids, file not in the granted tree, folders, rename capability false or unknown, changed names, existing targets (case-insensitive), duplicate targets, and case-only changes (blocked for now). It re-lists immediately before each mutation.
@@ -44,4 +44,28 @@ SAF has no atomic "rename without overwrite" guarantee, and providers differ: so
 5. Rename on a provider that changes the URI/name; confirm `AMBIGUOUS` handling.
 6. Undo; then repeat with the original name occupied and confirm undo stops.
 
-Next: a preview-approved rename UI on top of this layer.
+## Rename, recovery and undo UI (status)
+
+Implemented in `RenameSession` (UI-independent, unit-tested with a fake provider) and `MainActivity`. **Not run on a device; not tested against live APIs or real storage providers.** Unit tests (fake storage and journal, queued fake executor) and `assembleDebug` only.
+
+- **Folder grant:** "Select folder to rename in" uses `ACTION_OPEN_DOCUMENT_TREE` and persists a read/write grant; the tree URI is remembered and re-attached on restart. The folder listing and recovery run off the main thread. The single-file picker ("Select media files") stays read-only: no folder is known, so nothing can be renamed.
+- **Preview:** every media file shows original name, proposed name, status and reasons (conflict, missing metadata, no selection, and case-only renames which are shown as blocked by storage). Metadata is only used when you explicitly select it; presets are Auto/Movie/TV/TV simple.
+- **Approval:** "Review rename" opens a dialog listing the exact count, folder and every old/new name. Only that immutable batch is executed. Changing any selection, preset, grant or folder listing discards the approval; a stale confirmation is refused. A re-preflight runs again at execution. Blocked, conflicting or incomplete plans cannot be approved.
+- **Serialization:** all storage/journal work runs on one process-wide thread; while it runs, other controls are disabled and repeated taps are ignored.
+- **Restart/lifecycle:** approvals are memory-only, so nothing is ever replayed after a restart. On startup or re-grant, interrupted `PENDING`/`UNDOING` entries of the same folder are reconciled from a fresh listing (no retry). `AMBIGUOUS` entries are shown with what the folder currently contains, and you may only record an answer the listing supports; otherwise fix things in a file manager, refresh, and answer then. New renames and undo are blocked while any entry of the same folder is unresolved or any journal file is unreadable.
+- **Results and undo:** partial results and the full journal history are shown. "Undo batch" asks for confirmation of the exact reverse-order steps, stops at the first conflict, reports it and keeps the journal.
+
+### Provider race limitation
+Between the final listing check and `renameDocument` another app or the provider itself can still change the folder; SAF offers no atomic no-overwrite rename. We verify afterwards and mark surprises `AMBIGUOUS`, but cannot prevent such a race.
+
+### Manual device test instructions (not yet performed)
+1. Install the debug APK, tap "Select folder to rename in", pick a scratch folder with 2-3 video files plus a `.txt`; confirm only video files are listed.
+2. Select a metadata candidate per file; check original/proposed names; choose different presets and confirm any open confirmation dialog closes.
+3. Tap "Review rename", check the dialog lists exact names and count, cancel; confirm nothing changed. Review again and confirm; check files and journal history.
+4. Pre-create a file with a target name, and a file differing only by case; confirm both are shown blocked and cannot be approved.
+5. Kill the app during a batch of many files; restart; confirm recovery message, no repeated renames and sensible states.
+6. Revoke the folder grant (system settings) and try to rename; confirm it is blocked. Re-grant the same folder and confirm recovery runs.
+7. Undo a batch; repeat with an original name occupied and confirm undo stops and the journal remains.
+8. Repeat on an SD card/USB or cloud provider and note any provider that renames oddly.
+
+Next: device verification and release packaging.
