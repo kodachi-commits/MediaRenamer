@@ -31,7 +31,7 @@ class FakeStorage(files: Map<String, String>) : DirectoryStorage {
     }
 }
 
-class MemJournal : JournalStore {
+open class MemJournal : JournalStore {
     val map = HashMap<String, JournalBatch>()
     var failAfterSaves: Int? = null
     var saves = 0
@@ -39,7 +39,7 @@ class MemJournal : JournalStore {
         if (failAfterSaves != null && saves >= failAfterSaves!!) throw JournalWriteException("disk full")
         saves++; map[batch.batchId] = batch
     }
-    override fun load(batchId: String) = map[batchId]
+    override fun load(batchId: String): JournalBatch? = map[batchId]
     override fun listBatchIds() = map.keys.sorted()
 }
 

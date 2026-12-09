@@ -1,5 +1,14 @@
 package com.mediarenamer.app
 import android.app.Activity
+import android.app.AlertDialog
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.mediarenamer.app.storage.FileJournalStore
+import com.mediarenamer.app.storage.ItemState
+import com.mediarenamer.app.storage.SafDirectoryStorage
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
 import android.content.Intent
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -8,9 +17,20 @@ import android.view.View
 import android.widget.*
 import com.mediarenamer.app.metadata.*
 
-/** Read-only preview: shows filename hints and metadata candidates. Never renames files. */
+/**
+ * Single picked files stay read-only previews. A granted folder (ACTION_OPEN_DOCUMENT_TREE) enables
+ * preview-approved rename, recovery and undo via [RenameSession]; nothing is renamed without an
+ * explicit confirmation of the exact batch.
+ */
 class MainActivity : Activity() {
     private lateinit var list: LinearLayout
+    private lateinit var renamePanel: LinearLayout
+    private lateinit var session: RenameSession
+    private var treeMode = false
+    private var treeFilesKey: List<Pair<String, String>> = emptyList()
+    private var treeDocIds: List<String> = emptyList()
+    private var dialog: AlertDialog? = null
+    private var dialogToken = -1L
     private lateinit var keyStatus: TextView
     private lateinit var keyInput: EditText
     private lateinit var store: ApiKeyStore
@@ -25,6 +45,13 @@ class MainActivity : Activity() {
             startLookup = { hint, cb -> currentLookup().lookupAsync(hint, cb) },
             post = { runOnUiThread(it) },
             onChange = { render(it) },
+        )
+        session = RenameSession(
+            journal = FileJournalStore(File(filesDir, "journal")),
+            background = { task -> EXECUTOR.execute(task) },
+            post = { runOnUiThread(it) },
+            onChange = { renderSession(it) },
+            newBatchId = { "b" + UUID.randomUUID().toString() },
         )
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,48,24,24) }
         layout.addView(TextView(this).apply { text = "MediaRenamer — identification preview"; textSize = 22f })
@@ -50,11 +77,19 @@ class MainActivity : Activity() {
         layout.addView(Button(this).apply { text = "Select media files"; setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "video/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true) }, 1)
         } })
+        layout.addView(Button(this).apply { text = "Select folder to rename in"; setOnClickListener {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION), 2)
+        } })
+        renamePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list.addView(TextView(this).apply { text = "No files modified. Select files to inspect filename hints." })
-        layout.addView(ScrollView(this).apply { addView(list) })
+        layout.addView(ScrollView(this).apply { addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(renamePanel); addView(list) }) })
         setContentView(layout)
         updateKeyStatus()
+        // Restart: re-attach the saved folder; the session recovers the journal (never replays a rename).
+        getSharedPreferences("prefs", MODE_PRIVATE).getString("tree_uri", null)?.let { openTree(Uri.parse(it)) }
     }
 
     private fun currentLookup(): MetadataLookup = synchronized(this) {
@@ -80,12 +115,26 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        dialog?.dismiss()
+        session.close()
         controller.close()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == 2 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            if (!SafDirectoryStorage.persistGrant(contentResolver, uri)) {
+                Toast.makeText(this, "Could not keep access to that folder", Toast.LENGTH_LONG).show(); return
+            }
+            getSharedPreferences("prefs", MODE_PRIVATE).edit().putString("tree_uri", uri.toString()).apply()
+            openTree(uri)
+            return
+        }
         if(requestCode != 1 || resultCode != RESULT_OK || data == null) return
+        // Single picked files are read-only: no folder is known, so nothing here can be renamed.
+        treeMode = false
+        session.setSelections(emptyMap())
         val uris = data.clipData?.let { c -> (0 until c.itemCount).map { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
         controller.setFiles(uris.map { uri ->
             val name = contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "Unknown"
@@ -93,7 +142,88 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun openTree(uri: Uri) {
+        treeMode = true
+        val label = try { DocumentsContract.getTreeDocumentId(uri) } catch (e: Exception) { uri.toString() }
+        session.load(SafDirectoryStorage(contentResolver, uri), label)
+    }
+
+    private fun renderSession(s: SessionState) {
+        val idle = s.busy == null
+        renamePanel.removeAllViews()
+        fun text(t: String) = renamePanel.addView(TextView(this).apply { text = t })
+        if (s.directory == null) return
+        // Keep metadata lookups in step with the media files of the granted folder.
+        val key = s.rows.map { it.documentId to it.originalName }
+        if (treeMode && key != treeFilesKey) {
+            treeFilesKey = key; treeDocIds = key.map { it.first }
+            controller.setFiles(key.map { (_, n) -> n to FilenameParser.parse(n) })
+        }
+        text("Folder: ${s.directory}" + if (!s.grantOk) " (access unavailable)" else "")
+        s.busy?.let { text("Working: ${it.name.lowercase()}… controls are disabled until this finishes.") }
+        s.message?.let { text(it) }
+        s.listingError?.let { text(it) }
+        s.writeBlock.forEach { text("New renames are blocked: $it") }
+        renamePanel.addView(LinearLayout(this).apply {
+            val presets = listOf<Pair<String, NamingPreset?>>("Auto" to null, "Movie" to NamingPreset.MOVIE, "TV" to NamingPreset.TV, "TV simple" to NamingPreset.TV_SIMPLE)
+            for ((label, p) in presets) addView(Button(context).apply {
+                text = (if (s.preset == p) "● " else "") + label; isEnabled = idle
+                setOnClickListener { session.setPreset(p) }
+            })
+        })
+        for (r in s.rows) text("${r.originalName}\n  → ${r.proposedName ?: "(no new name)"}  [${r.status}]" +
+            r.reasons.joinToString("") { "\n  • $it" })
+        renamePanel.addView(LinearLayout(this).apply {
+            addView(Button(context).apply { text = "Refresh folder"; isEnabled = idle; setOnClickListener { session.refresh() } })
+            addView(Button(context).apply { text = "Review rename"; isEnabled = idle && s.approval == null; setOnClickListener { session.requestApproval() } })
+        })
+        if (s.history.isNotEmpty()) text("Journal history:")
+        for (b in s.history.reversed()) {
+            text("Batch ${b.batchId.take(8)} (${b.items.size} files)" + if (b.treeId != s.history.firstOrNull { true }?.treeId && false) "" else "")
+            for (i in b.items) {
+                text("  ${i.originalName} → ${i.requestedName}: ${i.state}" + (i.error?.let { " ($it)" } ?: ""))
+                if (i.state == ItemState.AMBIGUOUS) {
+                    val ev = session.evidence(b.batchId, i.documentId)
+                    text("  Folder now shows: original name ${if (ev?.originalNamePresent == true) "present" else "absent"}, new name ${if (ev?.requestedNamePresent == true) "present" else "absent"}. Unresolved; nothing is retried.")
+                    renamePanel.addView(LinearLayout(this).apply {
+                        addView(Button(context).apply { text = "It happened"; isEnabled = idle; setOnClickListener { session.resolveAmbiguous(b.batchId, i.documentId, true) } })
+                        addView(Button(context).apply { text = "It did not happen"; isEnabled = idle; setOnClickListener { session.resolveAmbiguous(b.batchId, i.documentId, false) } })
+                    })
+                }
+            }
+            if (b.items.any { it.state == ItemState.APPLIED }) renamePanel.addView(Button(this).apply {
+                text = "Undo batch ${b.batchId.take(8)}"; isEnabled = idle && b.treeId == s.treeId; setOnClickListener { session.requestUndo(b.batchId) }
+            })
+        }
+        showConfirmDialog(s)
+    }
+
+    private fun showConfirmDialog(s: SessionState) {
+        val a = s.approval; val u = s.undoApproval
+        val token = a?.token ?: u?.token ?: -1L
+        if (token == -1L) { dialog?.dismiss(); dialog = null; dialogToken = -1L; return }
+        if (token == dialogToken) return
+        dialog?.dismiss()
+        dialogToken = token
+        val body = if (a != null) "Rename ${a.count} file(s) in ${a.directory}:\n\n" + a.requests.joinToString("\n") { "${it.originalName}\n  → ${it.requestedName}" }
+        else "Undo ${u!!.count} rename(s) in ${u.directory}, in reverse order:\n\n" + u.steps.joinToString("\n") { "${it.originalName}\n  → ${it.requestedName}" }
+        dialog = AlertDialog.Builder(this)
+            .setTitle(if (a != null) "Confirm rename" else "Confirm undo")
+            .setMessage(body)
+            .setPositiveButton(if (a != null) "Rename ${a.count} file(s)" else "Undo") { _, _ ->
+                if (a != null) session.confirmApproval(a.token) else session.confirmUndo(u!!.token)
+            }
+            .setNegativeButton("Cancel") { _, _ -> session.cancelApproval() }
+            .setOnCancelListener { session.cancelApproval() }
+            .show()
+    }
+
     private fun render(entries: List<PreviewEntry>) {
+        if (treeMode) {
+            val sel = HashMap<String, Candidate>()
+            for (e in entries) { val c = e.selected ?: continue; treeDocIds.getOrNull(e.id)?.let { sel[it] = c } }
+            session.setSelections(sel)
+        }
         list.removeAllViews()
         for (e in entries) {
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 24, 0, 24) }
@@ -138,5 +268,10 @@ class MainActivity : Activity() {
         ErrorKind.BAD_RESPONSE -> "unexpected response"
         ErrorKind.NOT_FOUND -> "not found"
         ErrorKind.CANCELLED -> "cancelled"
+    }
+
+    companion object {
+        /** One process-wide thread: storage and journal work is strictly serialized, even across Activity re-creation. */
+        private val EXECUTOR = Executors.newSingleThreadExecutor()
     }
 }
