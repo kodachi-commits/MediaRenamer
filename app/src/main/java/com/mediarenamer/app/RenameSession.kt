@@ -78,6 +78,26 @@ data class SessionState(
     val message: String? = null,
 ) {
     val canRequestApproval: Boolean get() = busy == null && approval == null
+
+    /** Number of files that would be renamed if the user reviewed now. */
+    val readyCount: Int get() = rows.count { it.status == RowStatus.READY }
+
+    /**
+     * Why "Review rename" is unavailable, or null when it can be tapped. Mirrors the checks in
+     * [RenameSession.requestApproval] (which stays authoritative) so the UI can explain a disabled button.
+     */
+    val reviewBlockedReason: String? get() = when {
+        directory == null -> "Grant a folder first."
+        busy != null -> "Working; wait for the current operation to finish."
+        approval != null -> "A rename confirmation is already open."
+        !grantOk -> "Folder permission is not available; grant the folder again."
+        listingError != null -> "Folder listing is not available; refresh the folder."
+        writeBlock.isNotEmpty() -> "Resolve earlier operations first: " + writeBlock.first()
+        rows.any { it.status in setOf(RowStatus.CONFLICT, RowStatus.BLOCKED, RowStatus.NEEDS_METADATA) } ->
+            "Fix or deselect ${rows.count { it.status in setOf(RowStatus.CONFLICT, RowStatus.BLOCKED, RowStatus.NEEDS_METADATA) }} blocked file(s) first."
+        readyCount == 0 -> "Nothing to rename yet: choose a metadata match for at least one file (${rows.size} file(s) in folder)."
+        else -> null
+    }
 }
 
 /**

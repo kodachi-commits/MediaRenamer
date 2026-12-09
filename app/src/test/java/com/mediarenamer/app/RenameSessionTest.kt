@@ -46,6 +46,18 @@ class RenameSessionTest {
         assertTrue(session.state.rows.all { it.status == RowStatus.NOT_SELECTED })
     }
 
+    @Test fun reviewReasonExplainsDisabledButtonAndMatchesRequestApproval() {
+        newSession()
+        assertNotNull(session.state.reviewBlockedReason) // no folder yet
+        loaded()
+        assertTrue(session.state.reviewBlockedReason!!.startsWith("Nothing to rename yet"))
+        assertEquals(0, session.state.readyCount)
+        session.setSelections(mapOf("a" to movie("Alpha", 2001)))
+        assertNull(session.state.reviewBlockedReason); assertEquals(1, session.state.readyCount)
+        assertTrue(session.requestApproval())
+        assertNotNull(session.state.reviewBlockedReason) // confirmation already open
+    }
+
     @Test fun happyPathRenamesOnlyAfterConfirmation() {
         val fs = loaded(); select()
         assertEquals(listOf("Alpha (2001).mkv", "Beta (2002).mkv"), session.state.rows.map { it.proposedName })

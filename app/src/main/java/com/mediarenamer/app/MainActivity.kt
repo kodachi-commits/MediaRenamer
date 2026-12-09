@@ -27,6 +27,13 @@ class MainActivity : Activity() {
     private lateinit var renamePanel: LinearLayout
     private lateinit var session: RenameSession
     private var treeMode = false
+    private lateinit var readOnlyNotice: LinearLayout
+    private lateinit var reviewBar: LinearLayout
+    private lateinit var reviewInfo: TextView
+    private lateinit var reviewButton: Button
+    private fun pickFolder() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION), 2)
     private var treeFilesKey: List<Pair<String, String>> = emptyList()
     private var treeDocIds: List<String> = emptyList()
     private var dialog: AlertDialog? = null
@@ -53,7 +60,7 @@ class MainActivity : Activity() {
             onChange = { renderSession(it) },
             newBatchId = { "b" + UUID.randomUUID().toString() },
         )
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,48,24,24) }
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,24,24,24) }
         layout.addView(TextView(this).apply { text = "MediaRenamer — identification preview"; textSize = 22f })
         keyStatus = TextView(this)
         keyInput = EditText(this).apply {
@@ -74,19 +81,37 @@ class MainActivity : Activity() {
                 keyInput.setText(""); store.setTmdbKey(null); keyChanged()
             } })
         })
-        layout.addView(Button(this).apply { text = "Select media files"; setOnClickListener {
+        layout.addView(Button(this).apply { text = "Choose folder to rename (recommended)"; setOnClickListener { pickFolder() } })
+        layout.addView(Button(this).apply { text = "Select individual files (read-only preview, cannot rename)"; setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "video/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true) }, 1)
         } })
-        layout.addView(Button(this).apply { text = "Select folder to rename in"; setOnClickListener {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION), 2)
-        } })
+        readOnlyNotice = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            addView(TextView(context).apply { text = "Read-only mode: individually picked files cannot be renamed because Android gives this app no access to their folder. Nothing here changes any file. To rename, grant the folder that contains them." })
+            addView(Button(context).apply { text = "Grant folder to enable renaming"; setOnClickListener { pickFolder() } })
+        }
+        layout.addView(readOnlyNotice)
         renamePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list.addView(TextView(this).apply { text = "No files modified. Select files to inspect filename hints." })
-        layout.addView(ScrollView(this).apply { addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(renamePanel); addView(list) }) })
+        layout.addView(ScrollView(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f); addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(renamePanel); addView(list) }) })
+        // Pinned outside the scroll area so "Review rename" and its status stay visible with long lists.
+        reviewInfo = TextView(this)
+        reviewButton = Button(this).apply { text = "Review rename"; isEnabled = false; setOnClickListener { session.requestApproval() } }
+        reviewBar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(reviewInfo); addView(reviewButton) }
+        layout.addView(reviewBar)
+        if (Insets.needsManualInsets(android.os.Build.VERSION.SDK_INT)) {
+            // Edge-to-edge is enforced from Android 15: pad by the bars exactly once. Older versions lay
+            // content out inside the bars already, so no extra padding is added there.
+            layout.setOnApplyWindowInsetsListener { v, w ->
+                val b = w.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(Insets.padding(android.os.Build.VERSION.SDK_INT, 24, b.left), Insets.padding(android.os.Build.VERSION.SDK_INT, 24, b.top),
+                    Insets.padding(android.os.Build.VERSION.SDK_INT, 24, b.right), Insets.padding(android.os.Build.VERSION.SDK_INT, 24, b.bottom))
+                android.view.WindowInsets.CONSUMED
+            }
+        }
         setContentView(layout)
+        layout.requestApplyInsets()
+        readOnlyNotice.visibility = View.VISIBLE
         updateKeyStatus()
         // Restart: re-attach the saved folder; the session recovers the journal (never replays a rename).
         getSharedPreferences("prefs", MODE_PRIVATE).getString("tree_uri", null)?.let { openTree(Uri.parse(it)) }
@@ -151,6 +176,12 @@ class MainActivity : Activity() {
     private fun renderSession(s: SessionState) {
         val idle = s.busy == null
         renamePanel.removeAllViews()
+        reviewBar.visibility = if (treeMode && s.directory != null) View.VISIBLE else View.GONE
+        readOnlyNotice.visibility = if (treeMode) View.GONE else View.VISIBLE
+        val reason = s.reviewBlockedReason
+        reviewButton.isEnabled = reason == null && idle
+        reviewButton.text = if (s.readyCount > 0) "Review rename (${s.readyCount} file(s))" else "Review rename"
+        reviewInfo.text = reason ?: "${s.readyCount} file(s) ready. Tap Review rename to see exact old and new names; nothing changes until you confirm."
         fun text(t: String) = renamePanel.addView(TextView(this).apply { text = t })
         if (s.directory == null) return
         // Keep metadata lookups in step with the media files of the granted folder.
@@ -171,11 +202,11 @@ class MainActivity : Activity() {
                 setOnClickListener { session.setPreset(p) }
             })
         })
+        text("Filename preview (proposed new names; nothing is renamed until you review and confirm):")
         for (r in s.rows) text("${r.originalName}\n  → ${r.proposedName ?: "(no new name)"}  [${r.status}]" +
             r.reasons.joinToString("") { "\n  • $it" })
         renamePanel.addView(LinearLayout(this).apply {
             addView(Button(context).apply { text = "Refresh folder"; isEnabled = idle; setOnClickListener { session.refresh() } })
-            addView(Button(context).apply { text = "Review rename"; isEnabled = idle && s.approval == null; setOnClickListener { session.requestApproval() } })
         })
         if (s.history.isNotEmpty()) text("Journal history:")
         for (b in s.history.reversed()) {
@@ -237,7 +268,7 @@ class MainActivity : Activity() {
                 LookupState.NoMatch -> { note("No match found. Filename hints kept."); box.addView(retryButton(e.id)) }
                 is LookupState.Failed -> { note("Lookup failed: ${describe(s.error)}. Filename hints kept."); box.addView(retryButton(e.id)) }
                 is LookupState.Candidates -> {
-                    note(if (e.selected != null) "Selected (preview only, nothing renamed):" else "Choose a match:")
+                    note(if (e.selected != null) (if (treeMode) "Metadata selected (this is the title match, not the filename preview; see proposed names above):" else "Selected (read-only preview, nothing renamed):") else "Choose a match:")
                     for (c in s.candidates) box.addView(Button(this).apply {
                         val mark = if (c == e.selected) "✓ " else if (c == s.suggested) "(suggested) " else ""
                         text = mark + describe(c)
