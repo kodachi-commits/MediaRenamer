@@ -1,7 +1,7 @@
 # MediaRenamer
 Native Android media identification and safe batch renaming. **Alpha: not yet run on a device or emulator by us.** Nothing is renamed without explicit preview approval, and every batch can be undone.
 
-Current version: `0.1.0-alpha.2` (versionCode 3), debug-signed only. Build with Gradle 8.9, JDK 17 and Android SDK 35: `gradle --no-daemon testDebugUnitTest assembleDebug`. CI (`.github/workflows/android.yml`) runs the unit tests and assembles the debug APK; see PROGRESS.md for CI run evidence.
+Current version: `0.1.0-alpha.3` (versionCode 4), debug-signed only. Build with Gradle 8.9, JDK 17 and Android SDK 35: `gradle --no-daemon testDebugUnitTest assembleDebug`. CI (`.github/workflows/android.yml`) runs the unit tests and assembles the debug APK; see PROGRESS.md for CI run evidence.
 
 ## Testing and release status
 
@@ -90,3 +90,7 @@ Between the final listing check and `renameDocument` another app or the provider
 - **Not verified:** no device or emulator run (theme switching, bar icon colours, keyboard/masking behaviour), and the CI result is not claimed here; see the PR's checks.
 
 Next: device verification and release packaging.
+
+## alpha.3 startup crash fix (#28)
+
+alpha.2 crashed on launch on Android 17 (NPE in `PhoneWindow.getInsetsController`, because the decor view did not exist yet). `applySystemBars` now goes through `window.decorView.windowInsetsController` (which creates the decor) with null-safe fallbacks, and cannot crash startup. Theme and API key preferences are untouched, so no data clearing is needed. `ColdLaunchTest` (androidTest, cold-launches both activities in every theme) was added but NOT yet executed (compiled only; CI has no emulator job). Version is now `0.1.0-alpha.3` (code 4); check it in Settings and verify the APK with `scripts/package-release.sh` before distributing.
