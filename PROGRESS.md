@@ -4,3 +4,4 @@
 2026-12-09: Fixed unbalanced bracket in the `if:` condition of claude.yml so `@claude` mentions and the `claude` label work again. Next: confirm an `@claude` comment triggers a run.
 2026-12-09: Issue #7: added TVmaze/TMDB clients, injectable transport, error states (incl. 429), candidate matcher with confidence, private key store with backup exclusions, and offline unit tests. Not wired to UI, not tested against live APIs or a device. Next: UI for key entry and candidate selection, then preview/undo rename design.
 2026-12-09: #11 automated pushes now always get a real CI run and review. Next: watch #6 merge itself.
+2026-12-09: #6 FilenameParser now recognises NxNN episodes (1x02, 10x05) while ignoring resolutions like 1920x1080; tests added. Next: TVmaze/TMDB clients.
