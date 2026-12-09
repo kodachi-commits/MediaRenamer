@@ -13,28 +13,38 @@ Both AIs read this file before starting any task.
 | Development planning | Build troubleshooting |
 | Release management | Testing and optimisation |
 
-In practice:
+In practice, the pipeline runs automatically:
 
 1. **ChatGPT plans.** It writes each feature as a GitHub issue: the goal, the
    design, and acceptance criteria. Architecture decisions go in
    `docs/architecture.md`.
-2. **The owner hands work to Claude.** Adding the `claude` label to an issue,
-   or commenting `@claude`, starts Claude on it.
-3. **Claude implements** on a `claude/...` branch and opens a pull request
-   that links the issue.
-4. **Claude reviews every other pull request** automatically (including
-   ChatGPT's) and ends with "Ready to merge" or "Changes needed". Claude does
-   not review its own pull requests; ChatGPT or the owner reviews those.
-5. **Claude fixes failing builds.** If Android CI fails, the owner comments
-   `@claude fix the build` on the pull request.
+2. **Claude picks up every new issue** and implements it on
+   `claude/issue-N`, then opens a pull request that says "Closes #N". If the
+   issue is unclear, Claude asks questions in the issue instead.
+3. **Claude reviews every pull request** (ChatGPT's and its own) in a fresh
+   session that did not write the code. It fixes problems it finds
+   (`review-fix:` commits, max 3 rounds) and ends each review with
+   `Verdict: Ready to merge` or `Verdict: Changes needed`.
+4. **Claude fixes failing builds** automatically (`auto-fix:` commits, max 3
+   attempts), then asks the owner if it is still failing.
+5. **Pull requests merge themselves** once Android CI passes and Claude's
+   latest verdict on the latest commit is `Ready to merge`.
 6. **ChatGPT manages releases:** version numbers, changelog and tagged builds.
-7. **Only the owner merges.** Neither AI merges into `main` or pushes to it
-   directly.
+7. **Neither AI pushes to `main` directly.** Everything goes through a PR.
+
+## Owner controls
+
+- `hold` label on a PR: never auto-merge it.
+- `no-claude` label on a new issue: Claude won't pick it up.
+- `claude` label or an `@claude` comment: ask Claude to do something by hand.
+- Repository variable `AUTOMATION_PAUSED` = `true` (Settings > Secrets and
+  variables > Actions > Variables): pauses all automation.
 
 ## Rules for every change
 
 - Work on a branch and open a pull request. One issue per pull request.
 - Android CI (unit tests and debug APK build) must pass before merging.
+- AIs never edit `.github/` workflows; workflow changes are for the owner.
 - Update `PROGRESS.md` with a dated line: what changed and what is next.
 - Never commit credentials, API keys or tokens. Metadata API keys come from
   the user at runtime or from local, uncommitted configuration.

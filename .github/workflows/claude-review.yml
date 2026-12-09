@@ -1,59 +1,121 @@
 name: Claude PR Review
 
-# Claude independently reviews every pull request, as agreed in AGENTS.md.
-# Pull requests that Claude itself opened (branches starting "claude/") are
-# skipped, because a review of its own work would not be independent.
+# Claude reviews every pull request in a fresh session that did not write the
+# code. If it finds problems it can fix, it fixes them on the PR branch
+# (commits start "review-fix:", at most 3 per PR) and a new review runs.
+# Each review ends with a comment line "Verdict: Ready to merge" or
+# "Verdict: Changes needed", which auto-merge.yml reads.
 
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to review
+        required: true
 
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: false
 
 jobs:
   review:
     if: |
-      github.event.pull_request.draft == false &&
-      !startsWith(github.event.pull_request.head.ref, 'claude/')
+      vars.AUTOMATION_PAUSED != 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.draft == false &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
       issues: write
       id-token: write
-      actions: read # lets Claude see whether Android CI passed
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - name: Find PR branch
+        id: pr
+        run: |
+          info=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefName,isCrossRepository,state,isDraft)
+          echo "$info"
+          if [ "$(jq -r .state <<<"$info")" != "OPEN" ] || [ "$(jq -r .isCrossRepository <<<"$info")" = "true" ] || [ "$(jq -r .isDraft <<<"$info")" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "branch=$(jq -r .headRefName <<<"$info")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        if: steps.pr.outputs.skip != 'true'
         with:
-          fetch-depth: 1
+          ref: ${{ steps.pr.outputs.branch }}
+          fetch-depth: 0
+
+      - name: Prepare
+        if: steps.pr.outputs.skip != 'true'
+        id: prep
+        run: |
+          git config --global user.email "claude[bot]@users.noreply.github.com"
+          git config --global user.name "claude[bot]"
+          n=$(git log --oneline origin/main..HEAD --grep '^review-fix:' | wc -l)
+          if [ "$n" -lt 3 ]; then echo "fixes=allowed" >> "$GITHUB_OUTPUT"; else echo "fixes=not allowed (3 automatic fix rounds already used)" >> "$GITHUB_OUTPUT"; fi
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        if: steps.pr.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.pr.outputs.skip != 'true'
+        with:
+          gradle-version: '8.9'
 
       - name: Claude review
+        if: steps.pr.outputs.skip != 'true'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          track_progress: true
           prompt: |
             REPO: ${{ github.repository }}
-            PR NUMBER: ${{ github.event.pull_request.number }}
+            PR: #${{ env.PR }}
+            BRANCH: ${{ steps.pr.outputs.branch }} (checked out)
+            FIXES: ${{ steps.prep.outputs.fixes }}
 
-            You are Claude, the independent reviewer for MediaRenamer.
-            Read AGENTS.md and README.md first, then review this pull request.
+            You are Claude, the independent reviewer for MediaRenamer. You did
+            not write this code; review it with fresh eyes. Read AGENTS.md and
+            README.md, then `gh pr view ${{ env.PR }}` and `gh pr diff ${{ env.PR }}`.
 
-            Check for:
-            - Bugs and crashes, especially file-access and rename logic.
-            - The safety rule: files must never be renamed without explicit
-              preview approval, and every rename must be undoable.
-            - Credentials, API keys or tokens in source code.
-            - Missing or weak unit tests for new logic.
-            - Whether PROGRESS.md was updated.
+            Check for: bugs and crashes (especially file access and rename
+            logic); the safety rule that nothing is renamed without explicit
+            preview approval and every rename is undoable; credentials in
+            source; missing or weak tests; PROGRESS.md updated; whether the
+            change does what its linked issue asks.
 
-            Post inline comments for specific problems and one short summary
-            comment ending with a verdict: "Ready to merge" or "Changes needed".
-            Do not push commits in this review. If fixes are needed, say so;
-            the owner can then ask "@claude fix this".
+            If FIXES is "allowed" and you find problems you can fix safely:
+            fix them (never edit files under .github/), run
+            `gradle --no-daemon testDebugUnitTest`, commit with a message
+            starting "review-fix:", and `git push origin HEAD:${{ steps.pr.outputs.branch }}`.
+            A fresh review will run on your fixes.
+
+            Finally post ONE summary comment with `gh pr comment ${{ env.PR }}`
+            listing what you found and anything you fixed. Its last line must
+            be exactly one of:
+            Verdict: Ready to merge
+            Verdict: Changes needed
+            Use "Ready to merge" only if you pushed no fixes in this review
+            and found no remaining problems. If problems remain that you
+            cannot fix, say what the owner needs to decide.
           claude_args: |
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh run list:*),Bash(gh run view:*)"
+            --allowedTools "Read,Edit,MultiEdit,Write,Glob,Grep,LS,Bash(git:*),Bash(gradle:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*)"
+
+      - name: Re-check after fixes
+        if: steps.pr.outputs.skip != 'true'
+        run: |
+          git fetch -q origin "${{ steps.pr.outputs.branch }}"
+          if [ "$(git rev-parse FETCH_HEAD)" != "${{ steps.prep.outputs.before }}" ]; then
+            git fetch -q origin main && git show origin/main:.github/scripts/kick-checks.sh | bash -s "${{ steps.pr.outputs.branch }}" "$PR"
+          fi
