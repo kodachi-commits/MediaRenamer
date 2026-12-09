@@ -1,3 +1,4 @@
 # Development log
 2026-12-09: Initial Android Kotlin scaffold, read-only Storage Access Framework selection, filename hints, parser tests and CI workflow. No verified build yet. Next: inspect CI, add TVmaze/TMDB clients, candidate confidence and safe rename/undo transaction design. Claude collaboration: use separate branches and PRs; no credentials in source.
 2026-12-09: Added AGENTS.md (ChatGPT/Claude roles and rules), CLAUDE.md and full automation: new issues go to Claude, Claude reviews and fixes every PR, auto-fixes failing builds, and PRs auto-merge when CI passes and the review says Ready. Owner controls: hold and no-claude labels, AUTOMATION_PAUSED variable. Next: ChatGPT writes issues for TVmaze/TMDB clients and rename/undo design.
+2026-12-09: FilenameParser now recognises NxNN episodes (1x02, 10x05) while ignoring resolutions like 1920x1080; tests added. Next: TVmaze/TMDB clients.
