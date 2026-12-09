@@ -1,8 +1,14 @@
 # MediaRenamer
-Native Android media identification and safe batch renaming. Early development; no device-verified build yet. Android CI (unit tests and debug APK) succeeded on commit 7ccb14c (run 48266978949); the app has not been run on a device.
+Native Android media identification and safe batch renaming. **Alpha: not yet run on a device or emulator by us.** Nothing is renamed without explicit preview approval, and every batch can be undone.
 
-Build with Gradle 8.9, JDK 17 and Android SDK 35. CI runs unit tests and assembles a debug APK. The initial matching engine parses movie years and SxxExx episode identifiers; metadata lookup and storage UI are next. Never rename files without explicit preview approval.
+Current version: `0.1.0-alpha.1` (versionCode 2), debug-signed only. Build with Gradle 8.9, JDK 17 and Android SDK 35: `gradle --no-daemon testDebugUnitTest assembleDebug`. CI (`.github/workflows/android.yml`) runs the unit tests and assembles the debug APK; see PROGRESS.md for CI run evidence.
 
+## Testing and release status
+
+- **Unit tests:** run in CI on every push/PR (offline, fake transport/storage).
+- **Emulator smoke tests (written, NOT yet executed):** `app/src/androidTest/.../SafRenameSmokeTest.kt` exercises the real `SafDirectoryStorage` and `RenameTransaction` against a disposable test-only `DocumentsProvider` in the test APK's cache (never user files): grant, rename, undo, target collision, restart recovery (rename happened / did not happen) and revoked permission. Run on an emulator or device with `gradle connectedDebugAndroidTest`. CI does not run them yet because workflow changes are owner-only; an emulator job (e.g. `reactivecircus/android-emulator-runner`) needs adding to `.github/workflows`. Compilation is checked with `assembleDebugAndroidTest`.
+- **Not tested:** physical devices, real storage providers (SD/USB/cloud), live TVmaze/TMDB APIs.
+- **Packaging:** `scripts/package-release.sh` builds on the current commit and writes `dist/MediaRenamer-<version>-debug.apk` and a `.sha256`. The APK is signed with the Android **debug** key (no release keys exist or are committed). Publish a prerelease only from the exact tagged commit after CI is green.
 
 ## Metadata lookup (status)
 
