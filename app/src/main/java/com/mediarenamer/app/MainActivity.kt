@@ -38,16 +38,23 @@ class MainActivity : Activity() {
     private var treeDocIds: List<String> = emptyList()
     private var dialog: AlertDialog? = null
     private var dialogToken = -1L
-    private lateinit var keyStatus: TextView
-    private lateinit var keyInput: EditText
+    private lateinit var settings: SettingsStore
+    private var dark = false
+    private var appliedKey: String? = null
+    private var sessionIdle = true
+    private var resumed = false
     private lateinit var store: ApiKeyStore
     private lateinit var controller: PreviewController
     private var lookup: MetadataLookup? = null
     private val transport = UrlConnectionTransport()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        settings = PrefsSettingsStore(this)
+        dark = applyTheme(settings.themeMode())
         super.onCreate(savedInstanceState)
+        applySystemBars(dark)
         store = PrivateApiKeyStore(this)
+        appliedKey = store.getTmdbKey()
         controller = PreviewController(
             startLookup = { hint, cb -> currentLookup().lookupAsync(hint, cb) },
             post = { runOnUiThread(it) },
@@ -62,25 +69,8 @@ class MainActivity : Activity() {
         )
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,24,24,24) }
         layout.addView(TextView(this).apply { text = "MediaRenamer — identification preview"; textSize = 22f })
-        keyStatus = TextView(this)
-        keyInput = EditText(this).apply {
-            hint = "TMDB API key (v3)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            setSingleLine()
-        }
-        layout.addView(keyStatus)
-        layout.addView(keyInput)
-        layout.addView(LinearLayout(this).apply {
-            addView(Button(context).apply { text = "Save key"; setOnClickListener {
-                val k = keyInput.text.toString().trim()
-                keyInput.setText("")
-                if (k.isNotEmpty()) { store.setTmdbKey(k); keyChanged() }
-            } })
-            addView(Button(context).apply { text = "Clear key"; setOnClickListener {
-                keyInput.setText(""); store.setTmdbKey(null); keyChanged()
-            } })
-        })
+        layout.addView(Button(this).apply { text = "Settings"; contentDescription = "Settings: TMDB key and appearance"
+            setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) } })
         layout.addView(Button(this).apply { text = "Choose folder to rename (recommended)"; setOnClickListener { pickFolder() } })
         layout.addView(Button(this).apply { text = "Select individual files (read-only preview, cannot rename)"; setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "video/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true) }, 1)
@@ -112,7 +102,6 @@ class MainActivity : Activity() {
         setContentView(layout)
         layout.requestApplyInsets()
         readOnlyNotice.visibility = View.VISIBLE
-        updateKeyStatus()
         // Restart: re-attach the saved folder; the session recovers the journal (never replays a rename).
         getSharedPreferences("prefs", MODE_PRIVATE).getString("tree_uri", null)?.let { openTree(Uri.parse(it)) }
     }
@@ -121,15 +110,31 @@ class MainActivity : Activity() {
         lookup ?: MetadataLookup(TvmazeClient(transport), store.getTmdbKey()?.let { TmdbClient(transport, it) }).also { lookup = it }
     }
 
-    private fun keyChanged() {
-        synchronized(this) { lookup = null }
-        updateKeyStatus()
-        controller.restartAll()
+    /** Picks up a TMDB key or theme change made in Settings. Theme change recreates only when no storage work is running. */
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        val k = store.getTmdbKey()
+        if (k != appliedKey) {
+            appliedKey = k
+            synchronized(this) { lookup = null }
+            controller.restartAll()
+        }
+        recreateIfThemeStale()
     }
 
-    private fun updateKeyStatus() {
-        keyStatus.text = if (store.getTmdbKey() != null) "TMDB key: saved (hidden). Movies and TV use TMDB + TVmaze."
-        else "TMDB key: not set. TV lookups use TVmaze; movie lookups need a key."
+    override fun onPause() { super.onPause(); resumed = false }
+
+    private fun themeStale() = settings.themeMode().isDark(Appearance.systemNight(this)) != dark
+
+    private fun recreateIfThemeStale() {
+        // Recreating drops unconfirmed in-memory state (selections, any open approval); never mid-operation.
+        if (sessionIdle && themeStale()) recreate()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        recreateIfThemeStale()
     }
 
     override fun onStop() {
@@ -175,6 +180,8 @@ class MainActivity : Activity() {
 
     private fun renderSession(s: SessionState) {
         val idle = s.busy == null
+        sessionIdle = idle
+        if (idle && resumed) recreateIfThemeStale()
         renamePanel.removeAllViews()
         reviewBar.visibility = if (treeMode && s.directory != null) View.VISIBLE else View.GONE
         readOnlyNotice.visibility = if (treeMode) View.GONE else View.VISIBLE

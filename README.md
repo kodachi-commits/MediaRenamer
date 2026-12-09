@@ -1,7 +1,7 @@
 # MediaRenamer
 Native Android media identification and safe batch renaming. **Alpha: not yet run on a device or emulator by us.** Nothing is renamed without explicit preview approval, and every batch can be undone.
 
-Current version: `0.1.0-alpha.1` (versionCode 2), debug-signed only. Build with Gradle 8.9, JDK 17 and Android SDK 35: `gradle --no-daemon testDebugUnitTest assembleDebug`. CI (`.github/workflows/android.yml`) runs the unit tests and assembles the debug APK; see PROGRESS.md for CI run evidence.
+Current version: `0.1.0-alpha.2` (versionCode 3), debug-signed only. Build with Gradle 8.9, JDK 17 and Android SDK 35: `gradle --no-daemon testDebugUnitTest assembleDebug`. CI (`.github/workflows/android.yml`) runs the unit tests and assembles the debug APK; see PROGRESS.md for CI run evidence.
 
 ## Testing and release status
 
@@ -80,5 +80,13 @@ Between the final listing check and `renameDocument` another app or the provider
 - On Android 15+ (edge-to-edge enforced) the layout pads by system-bar/cutout insets once; older versions get no extra padding (`Insets`).
 - **Owner observation (2026-12-09, dev APK):** live TMDB returned plausible matches for The Electric State and The Shining. Renaming on a device has NOT been verified.
 - Remaining device checks: confirm no overlap with status/navigation bars on Android 15 and on an older version (API 26-34), the pinned Review bar with a long list and keyboard open, and a real folder rename + undo.
+
+### Settings, persistent key and appearance (issue #26)
+- A "Settings" button on the main screen opens `SettingsActivity`; the key controls are no longer on the main screen. The key field is masked by default (checkbox shows what you are typing), with explicit "Save key" and "Remove key" (asks first). A saved key is never displayed or logged; the status line only says one is saved. Changing the key in Settings restarts lookups when you return.
+- **Migration:** Settings reuses the existing `PrivateApiKeyStore` (file `credentials`, entry `tmdb_api_key`), so a key saved by an earlier build is kept with no migration step. It stays excluded from backup and device transfer (`allowBackup=false`, backup rules). A unit test pins the file/key names and the exclusions.
+- **Appearance:** Follow system (default) / Light / Dark, stored in a separate non-secret `settings` preference. Applied through `AppTheme.Light`/`AppTheme.Dark` styles to the main screen, Settings, dialogs and system bars (status/navigation bar colours and icon contrast). Colours are in `res/values/colors.xml`; a unit test checks WCAG AA (4.5:1) text contrast for both palettes.
+- **State note:** changing the theme recreates the main screen once you return to it, which drops unconfirmed in-memory state (metadata selections, any open approval). That is safe: nothing is renamed, the folder grant is re-attached and the journal recovered. Recreation is deferred while a rename/undo is running.
+- **Packaging:** Settings shows the installed version. `scripts/package-release.sh` now reads the built APK with `aapt2 dump badging` and fails if its versionName differs from `app/build.gradle.kts`. We could not reproduce the earlier "0.1.0-dev" install: no `0.1.0-dev` string exists in the repository, so an old artifact built from an earlier commit is the likely cause; check the version in Settings after installing.
+- **Not verified:** no device or emulator run (theme switching, bar icon colours, keyboard/masking behaviour), and the CI result is not claimed here; see the PR's checks.
 
 Next: device verification and release packaging.
