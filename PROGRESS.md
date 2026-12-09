@@ -14,3 +14,4 @@
 2026-12-09: #25 Folder rename is now the primary, discoverable flow with pinned Review status and API 35 inset handling; next is checking it on real Android 15 and older devices.
 2026-12-09: #27 Added Settings screen with persistent masked TMDB key and light/dark/system theme, version 0.1.0-alpha.2 with APK version check; next is device verification of theming and a real folder rename.
 2026-12-09: #29 Fixed the Android 17 startup crash in applySystemBars and bumped to alpha.3 (code 4); next is running ColdLaunchTest on an emulator and tagging the release.
+2026-12-09: #31 Added env-only release signing, a verifying signed-release script and owner setup docs. Next: owner creates the keystore/secrets and approves the release workflow, then publish the first signed prerelease.
