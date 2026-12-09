@@ -1,13 +1,14 @@
 # MediaRenamer
 Native Android media identification and safe batch renaming. **Alpha: not yet run on a device or emulator by us.** Nothing is renamed without explicit preview approval, and every batch can be undone.
 
-Current version: `0.1.0-alpha.3` (versionCode 4), debug-signed only. Build with Gradle 8.9, JDK 17 and Android SDK 35: `gradle --no-daemon testDebugUnitTest assembleDebug`. CI (`.github/workflows/android.yml`) runs the unit tests and assembles the debug APK; see PROGRESS.md for CI run evidence.
+Current version: `0.1.0-alpha.3` (versionCode 4), debug-signed only until the owner sets up release signing (see `docs/signing.md`). Build with Gradle 8.9, JDK 17 and Android SDK 35: `gradle --no-daemon testDebugUnitTest assembleDebug`. CI (`.github/workflows/android.yml`) runs the unit tests and assembles the debug APK; see PROGRESS.md for CI run evidence.
 
 ## Testing and release status
 
 - **Unit tests:** run in CI on every push/PR (offline, fake transport/storage).
 - **Emulator smoke tests (written, NOT yet executed):** `app/src/androidTest/.../SafRenameSmokeTest.kt` exercises the real `SafDirectoryStorage` and `RenameTransaction` against a disposable test-only `DocumentsProvider` in the test APK's cache (never user files): grant, rename, undo, target collision, restart recovery (rename happened / did not happen) and revoked permission. Run on an emulator or device with `gradle connectedDebugAndroidTest`. CI does not run them yet because workflow changes are owner-only; an emulator job (e.g. `reactivecircus/android-emulator-runner`) needs adding to `.github/workflows`. Compilation is checked with `assembleDebugAndroidTest`.
 - **Not tested:** physical devices, real storage providers (SD/USB/cloud), live TVmaze/TMDB APIs.
+- **Signing/updates:** updates need the same signing certificate. Likely cause of failed updates (unconfirmed until fingerprints are compared): ephemeral debug keys. Persistent release signing is wired in `app/build.gradle.kts` (env-only secrets) with `scripts/package-signed-release.sh`; owner setup, a proposed release workflow and the one-time reinstall migration are in `docs/signing.md`. No signed release exists yet.
 - **Packaging:** `scripts/package-release.sh` builds on the current commit and writes `dist/MediaRenamer-<version>-debug.apk` and a `.sha256`. The APK is signed with the Android **debug** key (no release keys exist or are committed). Publish a prerelease only from the exact tagged commit after CI is green.
 
 ## Metadata lookup (status)
