@@ -236,4 +236,102 @@ class RenameSessionTest {
         assertEquals(calls, fs.renameCalls); assertNull(session.state.approval)
         assertFalse(session.requestApproval())
     }
+
+    // ---------- associated subtitles ----------
+
+    private val withSubs = files + mapOf("as" to "a.srt", "ae" to "a.en.srt", "af" to "a.FR.forced.SRT", "bs" to "b.srt", "x" to "unrelated.srt")
+
+    @Test fun subtitlesFollowApprovedVideoNameAndPreserveSuffixAndExtension() {
+        val fs = loaded(FakeStorage(withSubs)); select()
+        val subs = session.state.rows.filter { it.subtitleOf != null }
+        assertEquals(setOf("Alpha (2001).srt", "Alpha (2001).en.srt", "Alpha (2001).FR.forced.SRT", "Beta (2002).srt"), subs.map { it.proposedName }.toSet())
+        assertTrue(subs.all { it.status == RowStatus.READY }); assertEquals(0, fs.renameCalls)
+        session.requestApproval()
+        val a = session.state.approval!!
+        assertEquals(6, a.count); assertTrue(a.requests.any { it.originalName == "a.FR.forced.SRT" })
+        session.confirmApproval(a.token); runAll()
+        assertEquals("Alpha (2001).FR.forced.SRT", fs.docs["af"]); assertEquals("unrelated.srt", fs.docs["x"])
+        assertEquals("notes.txt", fs.docs["n"])
+    }
+
+    @Test fun unselectedVideoLeavesItsSubtitlesAlone() {
+        loaded(FakeStorage(withSubs)); session.setSelections(mapOf("a" to movie("Alpha", 2001)))
+        assertTrue(session.state.rows.none { it.originalName == "b.srt" })
+    }
+
+    @Test fun disabledToggleRenamesNoSubtitlesAndRestoresOnEnable() {
+        val fs = loaded(FakeStorage(withSubs)); select()
+        session.requestApproval(); val t = session.state.approval!!.token
+        session.setRenameSubtitles(false)
+        assertNull(session.state.approval) // stale approval discarded
+        assertTrue(session.state.rows.none { it.subtitleOf != null }); assertTrue(session.state.subtitleNotes.isEmpty())
+        session.requestApproval(); assertEquals(2, session.state.approval!!.count)
+        session.confirmApproval(t); runAll(); assertEquals(0, fs.renameCalls)
+        session.confirmApproval(session.state.approval!!.token); runAll()
+        assertEquals("a.srt", fs.docs["as"])
+        session.setRenameSubtitles(true) // videos already renamed, so the old a.*.srt files no longer match any video
+        assertEquals(0, session.state.rows.count { it.subtitleOf != null })
+    }
+
+    @Test fun subtitleTargetCollisionBlocksWholeBatch() {
+        val fs = loaded(FakeStorage(withSubs + ("c" to "alpha (2001).EN.srt"))); select()
+        val bad = session.state.rows.single { it.documentId == "ae" }
+        assertEquals(RowStatus.CONFLICT, bad.status)
+        assertFalse(session.requestApproval()); assertEquals(0, fs.renameCalls)
+        assertNotNull(session.state.reviewBlockedReason)
+    }
+
+    @Test fun duplicateVideoTargetsCollideTheirSubtitlesToo() {
+        loaded(FakeStorage(mapOf("a" to "a.mkv", "b" to "b.mkv", "as" to "a.srt", "bs" to "b.srt")))
+        session.setSelections(mapOf("a" to movie("Same", 2001), "b" to movie("Same", 2001)))
+        assertTrue(session.state.rows.filter { it.subtitleOf != null }.all { it.status == RowStatus.CONFLICT })
+        assertFalse(session.requestApproval())
+    }
+
+    @Test fun ambiguousSubtitlesAreReportedAndUntouched() {
+        val fs = loaded(FakeStorage(mapOf("a" to "a.mkv", "a2" to "a.mp4", "as" to "a.srt", "ae" to "a.en.srt")))
+        session.setSelections(mapOf("a" to movie("Alpha", 2001)))
+        assertEquals(2, session.state.subtitleNotes.size)
+        assertTrue(session.state.rows.none { it.subtitleOf != null })
+        session.requestApproval(); session.confirmApproval(session.state.approval!!.token); runAll()
+        assertEquals("a.srt", fs.docs["as"])
+    }
+
+    @Test fun subtitleFailureStopsBatchAndUndoRestoresEverything() {
+        val fs = loaded(FakeStorage(mapOf("a" to "a.mkv", "as" to "a.srt", "ae" to "a.en.srt")))
+        session.setSelections(mapOf("a" to movie("Alpha", 2001)))
+        session.requestApproval()
+        fs.hook = { id, _ -> if (id == "ae") RenameOutcome.Unknown("provider refused") else null }
+        session.confirmApproval(session.state.approval!!.token); runAll()
+        val items = session.state.history.single().items
+        assertEquals(ItemState.APPLIED, items.first { it.documentId == "a" }.state)
+        assertEquals(ItemState.FAILED, items.first { it.documentId == "ae" }.state)
+        assertTrue(session.state.message!!.contains("stopped early"))
+        fs.hook = null
+        val id = session.state.history.single().batchId
+        assertTrue(session.requestUndo(id))
+        assertEquals(listOf("a.mkv"), session.state.undoApproval!!.steps.map { it.requestedName }.filter { it.endsWith(".mkv") })
+        session.confirmUndo(session.state.undoApproval!!.token); runAll()
+        assertEquals(setOf("a.mkv", "a.srt", "a.en.srt"), fs.docs.values.toSet())
+    }
+
+    @Test fun fullBatchUndoReversesSubtitlesBeforeVideo() {
+        val fs = loaded(FakeStorage(withSubs)); select(); session.requestApproval()
+        session.confirmApproval(session.state.approval!!.token); runAll()
+        val id = session.state.history.single().batchId
+        session.requestUndo(id)
+        assertEquals(6, session.state.undoApproval!!.count)
+        session.confirmUndo(session.state.undoApproval!!.token); runAll()
+        assertEquals(withSubs.values.toSet(), fs.docs.values.toSet())
+    }
+
+    @Test fun interruptedSubtitleRenameIsRecoveredFromJournalWithoutRetry() {
+        val j = MemJournal()
+        j.save(JournalBatch("old", "tree1", listOf(
+            JournalItem("a", "a.mkv", "Alpha (2001).mkv", ItemState.APPLIED),
+            JournalItem("as", "a.srt", "Alpha (2001).srt", ItemState.PENDING)), 1L))
+        val fs = loaded(FakeStorage(mapOf("a" to "Alpha (2001).mkv", "as" to "Alpha (2001).srt")), j)
+        assertEquals(0, fs.renameCalls)
+        assertEquals(listOf(ItemState.APPLIED, ItemState.APPLIED), j.load("old")!!.items.map { it.state })
+    }
 }
