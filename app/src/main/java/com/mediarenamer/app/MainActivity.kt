@@ -67,6 +67,7 @@ class MainActivity : Activity() {
             onChange = { renderSession(it) },
             newBatchId = { "b" + UUID.randomUUID().toString() },
         )
+        session.setRenameSubtitles(settings.renameSubtitles())
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,24,24,24) }
         layout.addView(TextView(this).apply { text = "MediaRenamer — identification preview"; textSize = 22f })
         layout.addView(Button(this).apply { text = "Settings"; contentDescription = "Settings: TMDB key and appearance"
@@ -120,6 +121,7 @@ class MainActivity : Activity() {
             synchronized(this) { lookup = null }
             controller.restartAll()
         }
+        session.setRenameSubtitles(settings.renameSubtitles())
         recreateIfThemeStale()
     }
 
@@ -192,7 +194,7 @@ class MainActivity : Activity() {
         fun text(t: String) = renamePanel.addView(TextView(this).apply { text = t })
         if (s.directory == null) return
         // Keep metadata lookups in step with the media files of the granted folder.
-        val key = s.rows.map { it.documentId to it.originalName }
+        val key = s.rows.filter { it.subtitleOf == null }.map { it.documentId to it.originalName }
         if (treeMode && key != treeFilesKey) {
             treeFilesKey = key; treeDocIds = key.map { it.first }
             controller.setFiles(key.map { (_, n) -> n to FilenameParser.parse(n) })
@@ -210,7 +212,8 @@ class MainActivity : Activity() {
             })
         })
         text("Filename preview (proposed new names; nothing is renamed until you review and confirm):")
-        for (r in s.rows) text("${r.originalName}\n  → ${r.proposedName ?: "(no new name)"}  [${r.status}]" +
+        s.subtitleNotes.forEach { text("Subtitle: $it") }
+        for (r in s.rows) text((if (r.subtitleOf != null) "  (subtitle) " else "") + "${r.originalName}\n  → ${r.proposedName ?: "(no new name)"}  [${r.status}]" +
             r.reasons.joinToString("") { "\n  • $it" })
         renamePanel.addView(LinearLayout(this).apply {
             addView(Button(context).apply { text = "Refresh folder"; isEnabled = idle; setOnClickListener { session.refresh() } })

@@ -38,10 +38,16 @@ object Appearance {
 interface SettingsStore {
     fun themeMode(): ThemeMode
     fun setThemeMode(mode: ThemeMode)
+
+    /** Rename sibling .srt subtitles together with their video. Default on. */
+    fun renameSubtitles(): Boolean
+    fun setRenameSubtitles(enabled: Boolean)
 }
 
 class PrefsSettingsStore(context: Context) : SettingsStore {
     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     override fun themeMode() = ThemeMode.parse(prefs.getString("theme_mode", null))
     override fun setThemeMode(mode: ThemeMode) { prefs.edit().putString("theme_mode", mode.name).apply() }
+    override fun renameSubtitles() = prefs.getBoolean("rename_subtitles", true)
+    override fun setRenameSubtitles(enabled: Boolean) { prefs.edit().putBoolean("rename_subtitles", enabled).apply() }
 }

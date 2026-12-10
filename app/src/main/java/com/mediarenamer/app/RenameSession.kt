@@ -24,6 +24,8 @@ data class PlanRow(
     val proposedName: String?,
     val status: RowStatus,
     val reasons: List<String>,
+    /** Set for an associated subtitle: the document id of the video it follows. */
+    val subtitleOf: String? = null,
 )
 
 /**
@@ -76,6 +78,8 @@ data class SessionState(
     /** Non-empty when unresolved journal entries (or unreadable journals) forbid any new write. */
     val writeBlock: List<String> = emptyList(),
     val message: String? = null,
+    /** Subtitles that look related to a video but were rejected as ambiguous; they are left untouched. */
+    val subtitleNotes: List<String> = emptyList(),
 ) {
     val canRequestApproval: Boolean get() = busy == null && approval == null
 
@@ -122,6 +126,8 @@ class RenameSession(
     private var listing: List<StorageEntry>? = null
     private var selections: Map<String, Candidate> = emptyMap()
     private var closed = false
+    private var renameSubtitles = true
+    private var lastNotes: List<String> = emptyList()
     private var st = SessionState()
 
     val state: SessionState get() = st
@@ -156,6 +162,13 @@ class RenameSession(
     fun setPreset(preset: NamingPreset?) {
         if (closed || preset == st.preset) return
         update { it.copy(preset = preset) }
+        invalidate()
+    }
+
+    /** Whether associated .srt files are renamed with their video (default on). Any change discards the approval. */
+    fun setRenameSubtitles(enabled: Boolean) {
+        if (closed || enabled == renameSubtitles) return
+        renameSubtitles = enabled
         invalidate()
     }
 
@@ -378,13 +391,60 @@ class RenameSession(
         val approvalStale = st.approval != null && (forceInvalidate || st.approval!!.requests.map { it.documentId to it.requestedName } !=
             rows.filter { it.status == RowStatus.READY }.map { it.documentId to it.proposedName })
         update {
-            it.copy(rows = rows, approval = if (approvalStale) null else it.approval,
+            it.copy(rows = rows, subtitleNotes = lastNotes, approval = if (approvalStale) null else it.approval,
                 undoApproval = if (forceInvalidate) null else it.undoApproval,
                 message = if (approvalStale && it.message == null) "Folder changed: approval discarded, review again" else it.message)
         }
     }
 
     private fun buildRows(all: List<StorageEntry>): List<PlanRow> {
+        val videoRows = buildVideoRows(all)
+        if (!renameSubtitles) { lastNotes = emptyList(); return videoRows }
+        return withSubtitles(all, videoRows)
+    }
+
+    /** Adds one row per unambiguously associated .srt after its video (only for videos that will be renamed). */
+    private fun withSubtitles(all: List<StorageEntry>, videoRows: List<PlanRow>): List<PlanRow> {
+        val files = all.filter { !it.isDirectory }
+        val assoc = SubtitleMatcher.associate(
+            videoRows.map { it.documentId to it.originalName },
+            files.map { it.documentId to it.name },
+        )
+        val ready = videoRows.filter { it.status == RowStatus.READY }.map { it.documentId }.toSet()
+        lastNotes = assoc.ambiguous.map { "${it.name}: left untouched, ${it.reason}" }
+        val siblingCount = HashMap<String, Int>()
+        all.forEach { siblingCount.merge(RenamePlanner.collisionKey(it.name), 1, Int::plus) }
+        val subs = videoRows.filter { it.documentId in ready }.associate { v ->
+            val vp = v.proposedName!!
+            val ext = vp.lastIndexOf('.').let { i -> if (i > 0) vp.substring(i) else "" }
+            v.documentId to assoc.matches[v.documentId].orEmpty().map { m -> m to (vp.removeSuffix(ext) + m.suffix + m.extension) }
+        }
+        // Every target the batch would create (videos and subtitles), to catch duplicates.
+        val targetCount = HashMap<String, Int>()
+        videoRows.filter { it.documentId in ready }.forEach { targetCount.merge(RenamePlanner.collisionKey(it.proposedName!!), 1, Int::plus) }
+        subs.values.flatten().forEach { (_, t) -> targetCount.merge(RenamePlanner.collisionKey(t), 1, Int::plus) }
+        val out = ArrayList<PlanRow>()
+        for (v in videoRows) {
+            out += v
+            for ((m, target) in subs[v.documentId].orEmpty()) {
+                if (target == m.name) continue
+                val key = RenamePlanner.collisionKey(target)
+                val reasons = ArrayList<String>()
+                var status = RowStatus.READY
+                if (key == RenamePlanner.collisionKey(m.name)) {
+                    status = RowStatus.BLOCKED; reasons += "Case-only rename is blocked: storage providers handle it inconsistently"
+                } else {
+                    if ((siblingCount[key] ?: 0) > 0) { status = RowStatus.CONFLICT; reasons += "A file with this name (ignoring case) already exists" }
+                    if ((targetCount[key] ?: 0) > 1) { status = RowStatus.CONFLICT; reasons += "Another file would get the same name" }
+                    if (target.toByteArray(Charsets.UTF_8).size > RenamePlanner.MAX_NAME_BYTES) { status = RowStatus.BLOCKED; reasons += "Subtitle name would be too long" }
+                }
+                out += PlanRow(m.documentId, m.name, target, status, reasons, subtitleOf = v.documentId)
+            }
+        }
+        return out
+    }
+
+    private fun buildVideoRows(all: List<StorageEntry>): List<PlanRow> {
         val media = all.filter { !it.isDirectory && isMedia(it.name) }
         val items = media.map { PlanItem(it.documentId, it.name, selections[it.documentId], selections.containsKey(it.documentId), st.preset) }
         val plan = RenamePlanner.plan(items, all.map { it.name })

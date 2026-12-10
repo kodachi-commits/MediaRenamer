@@ -77,6 +77,14 @@ class SettingsActivity : Activity() {
         }
         layout.addView(group)
 
+        layout.addView(heading("Subtitles"))
+        layout.addView(CheckBox(this).apply {
+            text = "Rename associated subtitles"
+            isChecked = settings.renameSubtitles()
+            setOnCheckedChangeListener { _, c -> settings.setRenameSubtitles(c) }
+        })
+        layout.addView(TextView(this).apply { text = "When on, sibling .srt files named like the video (optionally with a language, forced or SDH suffix) are renamed with it and listed in the preview. Ambiguous matches are left untouched." })
+
         layout.addView(heading("About"))
         val v = try { packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (code ${it.longVersionCode})" } } catch (e: Exception) { "unknown" }
         layout.addView(TextView(this).apply { text = "MediaRenamer version $v" })

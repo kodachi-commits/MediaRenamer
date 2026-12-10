@@ -21,6 +21,9 @@ class ThemeTest {
     private class FakeSettings(var raw: String? = null) : SettingsStore {
         override fun themeMode() = ThemeMode.parse(raw)
         override fun setThemeMode(mode: ThemeMode) { raw = mode.name }
+        var subs = true
+        override fun renameSubtitles() = subs
+        override fun setRenameSubtitles(enabled: Boolean) { subs = enabled }
     }
 
     @Test fun preferencePersistsAcrossInstances() {
@@ -67,5 +70,12 @@ class ThemeTest {
         val x = File("src/main/res/values/themes.xml").readText()
         for (n in listOf("AppTheme.Light", "AppTheme.Dark")) assertTrue(x.contains("name=\"$n\""))
         assertEquals(2, Regex("android:statusBarColor").findAll(x).count())
+    }
+
+    @Test fun renameSubtitlesDefaultsOnAndPersists() {
+        val a = FakeSettings(); assertTrue(a.renameSubtitles())
+        a.setRenameSubtitles(false); assertFalse(a.renameSubtitles())
+        val src = File("src/main/java/com/mediarenamer/app/Theme.kt").readText()
+        assertTrue(src.contains("getBoolean(\"rename_subtitles\", true)"))
     }
 }
