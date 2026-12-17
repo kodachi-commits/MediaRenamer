@@ -16,3 +16,4 @@
 2026-12-09: #29 Fixed the Android 17 startup crash in applySystemBars and bumped to alpha.3 (code 4); next is running ColdLaunchTest on an emulator and tagging the release.
 2026-12-09: #31 Added env-only release signing, a verifying signed-release script and owner setup docs. Next: owner creates the keystore/secrets and approves the release workflow, then publish the first signed prerelease.
 2026-12-10: #33 Subtitles are now renamed, previewed, journaled and undone together with their video, controlled by a Settings toggle; next is device verification and release.
+2026-12-17: #35 README now matches the implemented rename flow and records CI #54; next is owner release-signing setup and real-device verification.
